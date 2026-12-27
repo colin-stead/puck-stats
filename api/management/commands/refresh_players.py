@@ -7,7 +7,7 @@ import pandas as pd
 import requests
 from django.core.management.base import BaseCommand
 
-from playerstats.models import Player, PlayerWeeklySnapshot
+from api.models import Player, PlayerWeeklySnapshot
 
 MONEYPUCK_URL = (
     "https://peter-tanner.com/moneypuck/downloads/seasonPlayersSummary/skaters/2026.zip"
