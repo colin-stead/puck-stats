@@ -18,6 +18,12 @@ def main():
             "available on your PYTHONPATH environment variable? Did you "
             "forget to activate a virtual environment?"
         ) from exc
+
+    # Not 8000, which Rancher Desktop also listens on. Keep in sync with the proxy in
+    # frontend/vite.config.ts.
+    from django.core.management.commands.runserver import Command as Runserver
+    Runserver.default_port = '8010'
+
     execute_from_command_line(sys.argv)
 
 

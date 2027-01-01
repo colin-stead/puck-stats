@@ -18,7 +18,7 @@ Backend (from the repo root):
 ```bash
 pip install -r requirements.txt python-dotenv   # manage.py imports dotenv, but requirements.txt doesn't list it
 python manage.py migrate
-python manage.py runserver                      # serves on :8000
+python manage.py runserver                      # serves on :8010 (default set in manage.py)
 python manage.py refresh_players                # pull MoneyPuck data, upsert top players, generate descriptions
 python manage.py refresh_players --inspect      # print the CSV columns and a sample row; writes nothing
 python manage.py test api               # mocks Gemini, no network
@@ -29,7 +29,7 @@ celery -A config worker -B -l info              # worker + embedded beat; runs r
 Frontend (from `frontend/`):
 ```bash
 npm i
-npm run dev     # Vite on :5173, proxies /api to localhost:8000
+npm run dev     # Vite on :5173, proxies /api to 127.0.0.1:8010
 npm run build
 ```
 There is no lint or typecheck script on either side.
