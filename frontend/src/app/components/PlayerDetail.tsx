@@ -7,6 +7,7 @@ import {
   type PlayerDetail as PlayerDetailType,
   type PlayerListItem,
 } from '@/api';
+import { DataAttribution } from './DataAttribution';
 import { Skeleton } from './ui/skeleton';
 
 export function PlayerDetail() {
@@ -231,6 +232,8 @@ export function PlayerDetail() {
             </div>
           </div>
         )}
+
+        <DataAttribution />
       </div>
     </div>
   );

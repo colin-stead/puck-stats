@@ -4,9 +4,10 @@ import { fetchPlayers, type PlayerListItem, type PositionFilter } from '@/api';
 
 interface PlayerTableProps {
   positionFilter: PositionFilter;
+  onLoaded?: () => void;
 }
 
-export function PlayerTable({ positionFilter }: PlayerTableProps) {
+export function PlayerTable({ positionFilter, onLoaded }: PlayerTableProps) {
   const navigate = useNavigate();
   const [players, setPlayers] = useState<PlayerListItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -19,7 +20,10 @@ export function PlayerTable({ positionFilter }: PlayerTableProps) {
     fetchPlayers(positionFilter)
       .then(setPlayers)
       .catch((err: Error) => setError(err.message))
-      .finally(() => setLoading(false));
+      .finally(() => {
+        setLoading(false);
+        onLoaded?.();
+      });
   }, [positionFilter]);
 
   if (loading) {
