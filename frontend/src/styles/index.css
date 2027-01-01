@@ -1,3 +1,31 @@
 @import './fonts.css';
 @import './tailwind.css';
 @import './theme.css';
+
+/* A soft reflection that passes across a card while its content loads. */
+.glass-sweep {
+  position: relative;
+  overflow: hidden;
+}
+
+.glass-sweep::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 35%, rgb(59 130 246 / 0.14) 50%, transparent 65%);
+  transform: translateX(-100%);
+  animation: glass-sweep 2.4s ease-in-out infinite;
+}
+
+@keyframes glass-sweep {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-sweep::after {
+    animation: none;
+  }
+}

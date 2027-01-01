@@ -1,6 +1,6 @@
 """
 On-demand scouting descriptions. The weekly refresh clears every Player.description;
-the detail view calls ensure_description() and the first visitor of the week pays for
+the description endpoint calls ensure_description() and the first visitor of the week pays for
 one Gemini call, which is then cached on the Player row.
 """
 import logging

@@ -27,7 +27,7 @@ export interface PlayerDetail extends PlayerListItem {
   plus_minus_per_60: number;
   corsi_percentage: number;
   xgoals_percentage: number;
-  description: string;
+  description: string; // empty until generated; see fetchPlayerDescription
   updated_at: string;
   videos: { youtube_url: string; title: string; display_order: number }[];
   // Season-total gains since the start of this week; null for a new entrant.
@@ -50,4 +50,12 @@ export async function fetchPlayer(nhlId: number): Promise<PlayerDetail> {
   const res = await fetch(`/api/players/${nhlId}`);
   if (!res.ok) throw new Error(`Failed to fetch player ${nhlId}: ${res.status}`);
   return res.json();
+}
+
+// Slow (several seconds) on the first view after a weekly refresh, while the text is generated.
+// Resolves to '' if generation failed.
+export async function fetchPlayerDescription(nhlId: number): Promise<string> {
+  const res = await fetch(`/api/players/${nhlId}/description`);
+  if (!res.ok) throw new Error(`Failed to fetch description for ${nhlId}: ${res.status}`);
+  return (await res.json()).description;
 }

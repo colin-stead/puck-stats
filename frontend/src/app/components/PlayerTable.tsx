@@ -74,7 +74,7 @@ export function PlayerTable({ positionFilter }: PlayerTableProps) {
             return (
               <tr
                 key={player.id}
-                onClick={() => navigate(`/player/${player.nhl_id}`)}
+                onClick={() => navigate(`/player/${player.nhl_id}`, { state: { player } })}
                 className="border-b border-gray-200 hover:bg-gray-50 cursor-pointer transition-colors"
               >
                 <td className="p-4">

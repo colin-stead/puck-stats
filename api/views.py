@@ -41,5 +41,19 @@ def player_detail(request, nhl_id):
     except Player.DoesNotExist:
         return Response({'detail': 'Player not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    ensure_description(player)  # generates + caches on first view after a weekly refresh
     return Response(PlayerDetailSerializer(player).data)
+
+
+@api_view(['GET'])
+def player_description(request, nhl_id):
+    """
+    GET /api/players/<nhl_id>/description
+    Separate from player_detail because the first view after a weekly refresh waits on
+    Gemini. Returns an empty description if generation fails.
+    """
+    try:
+        player = Player.objects.select_related('snapshot').get(nhl_id=nhl_id)
+    except Player.DoesNotExist:
+        return Response({'detail': 'Player not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    return Response({'description': ensure_description(player)})

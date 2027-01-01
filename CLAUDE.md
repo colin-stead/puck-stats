@@ -21,7 +21,7 @@ python manage.py migrate
 python manage.py runserver                      # serves on :8000
 python manage.py refresh_players                # pull MoneyPuck data, upsert top players, generate descriptions
 python manage.py refresh_players --inspect      # print the CSV columns and a sample row; writes nothing
-python manage.py test api               # tests.py is currently empty
+python manage.py test api               # mocks Gemini, no network
 python manage.py test api.tests.SomeTestCase.test_method
 celery -A config worker -B -l info              # worker + embedded beat; runs refresh_players Mon 06:00 UTC (keep running)
 ```
@@ -74,6 +74,7 @@ When the formula changes, update all four.
 
 **API** ([views.py](api/views.py)). `APPEND_SLASH = False`, and the URLs have no trailing slash. The app routes are mounted at `api/players` and the detail route is `'/<int:nhl_id>'`, which builds the paths below:
 - `GET /api/players?position=Wing|Center|Defenseman&limit=10` → `PlayerListSerializer`. `Wing` maps to `position__in=['LW','RW']`.
-- `GET /api/players/<nhl_id>` → `PlayerDetailSerializer` (adds videos and `weekly`).
+- `GET /api/players/<nhl_id>` → `PlayerDetailSerializer` (adds videos and `weekly`). Never calls Gemini; `description` is empty until generated.
+- `GET /api/players/<nhl_id>/description` → `{description}`. Generates and caches the text on the first view after a weekly refresh, so it can take several seconds. The detail page calls it only when the detail response's `description` is empty.
 
 **Frontend**: the routes are `/` ([HomePage](frontend/src/app/components/HomePage.tsx)) and `/player/:playerId` ([PlayerDetail](frontend/src/app/components/PlayerDetail.tsx)), where `playerId` is the `nhl_id`. All fetches and the TypeScript response types are in [frontend/src/api.ts](frontend/src/api.ts). Keep these types in sync with the serializer field lists. The `@` import alias points to `frontend/src`. Per a comment in `vite.config.ts`, the React and Tailwind Vite plugins must stay in the config, and so must the `figma:asset/` resolver.
