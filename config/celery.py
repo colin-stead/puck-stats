@@ -16,7 +16,7 @@ app.autodiscover_tasks()
 # Every Monday at 06:00 UTC
 app.conf.beat_schedule = {
     'refresh-players-weekly': {
-        'task': 'playerstats.tasks.refresh_players',
+        'task': 'api.tasks.refresh_players',
         'schedule': crontab(hour=6, minute=0, day_of_week=1),
     },
 }

@@ -21,6 +21,7 @@ python manage.py migrate
 python manage.py runserver                      # serves on :8010 (default set in manage.py)
 python manage.py refresh_players                # pull MoneyPuck data, upsert top players, generate descriptions
 python manage.py refresh_players --inspect      # print the CSV columns and a sample row; writes nothing
+python manage.py refresh_players --rebuild-snapshots  # also recompute streaks/previous ranks from per-game data (new DB, missed weeks)
 python manage.py test api               # mocks Gemini, no network
 python manage.py test api.tests.SomeTestCase.test_method
 celery -A config worker -B -l info              # worker + embedded beat; runs refresh_players Mon 06:00 UTC (keep running)
@@ -66,7 +67,9 @@ When the formula changes, update all four.
 **Rankings and weekly snapshots**: `Player.ranking` is overall (1–30) and `position_rank` is within C/W/D (1–10). Each player has exactly one `PlayerWeeklySnapshot` (OneToOne, `player.snapshot`), rolled forward in place by `_update_snapshot()` in `refresh_players`. No history is kept. The snapshot holds `previous_ranking`, `consecutive_weeks`, `week`, and `start_*` baselines (season totals at the start of the week). The API's `weekly` object is the current season totals minus those baselines. Rules:
 - `week` is `(date.toordinal() - 1) // 7` (contiguous Mon–Sun integers). A refresh in the same week as the snapshot does nothing to it, so re-runs are safe.
 - If `week` is exactly 1 more than the snapshot's, the streak increments and `previous_ranking` and the baselines come from the Player row as it was before this refresh.
-- A new entrant, or a gap of more than a week, restarts the streak at 1 with null baselines (`weekly` is null).
+- If weeks were missed (no refresh ran), the player is still a returning player: the streak increments by 1 and `previous_ranking` is the rank from the last refresh. Only the baselines are null (`weekly` is null), because the gains would span several weeks.
+- A new entrant starts the streak at 1 with null `previous_ranking` and baselines.
+- `refresh_players --rebuild-snapshots` overwrites all snapshots by recomputing the top 30 at the end of each past week from MoneyPuck's per-game rows. Use it on a new DB or after missed weeks. The weekly job doesn't use it.
 - Players who fall out of the top 30 are deleted, which cascades to their snapshot and `PlayerVideo` rows.
 - The snapshot is updated before `_generate_description`, which reads rank change and streak from it.
 

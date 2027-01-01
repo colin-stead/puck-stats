@@ -6,6 +6,7 @@ from datetime import date
 import pandas as pd
 import requests
 from django.core.management.base import BaseCommand
+from django.db import transaction
 
 from api.models import Player, PlayerWeeklySnapshot
 
@@ -31,6 +32,13 @@ class Command(BaseCommand):
             help="Print CSV columns and sample values, then exit without writing to DB.",
         )
 
+        parser.add_argument(
+            "--rebuild-snapshots",
+            action="store_true",
+            help="After refreshing, recompute streaks, previous ranks and weekly baselines "
+            "from the per-game data (for a new DB, or after missed weeks).",
+        )
+
     def handle(self, *args, **options):
         self.stdout.write("Downloading MoneyPuck data...")
         df = self._fetch_moneypuck()
@@ -43,6 +51,8 @@ class Command(BaseCommand):
         top = self._select_top_players(df)
         self.stdout.write(f"Selected {len(top)} players. Writing to DB...")
         self._upsert_players(top)
+        if options["rebuild_snapshots"]:
+            self._rebuild_snapshots(df)
         self.stdout.write(self.style.SUCCESS("Refresh complete."))
 
     # ------------------------------------------------------------------
@@ -149,9 +159,13 @@ class Command(BaseCommand):
     # DB upsert
     # ------------------------------------------------------------------
 
-    def _upsert_players(self, df):
+    def _rank(self, df):
         df = df.sort_values("iq_score", ascending=False).copy()
         df["ranking"] = range(1, len(df) + 1)
+        return df
+
+    def _upsert_players(self, df):
+        df = self._rank(df)
         df["position_rank"] = df.groupby("group").cumcount() + 1
 
         # Players who fell out of the top 30 are removed so the DB stays small and the
@@ -161,7 +175,7 @@ class Command(BaseCommand):
             self.stdout.write(f"  Dropped out of the top 30: {name}")
         dropped.delete()
 
-        # Weeks are contiguous integers (Mon-Sun), so a gap of >1 means a missed refresh.
+        # Weeks are contiguous integers (Mon-Sun), so a difference of >1 means a missed refresh.
         week = (date.today().toordinal() - 1) // 7
 
         for _, row in df.iterrows():
@@ -221,18 +235,22 @@ class Command(BaseCommand):
         if snapshot is not None and snapshot.week == week:
             return snapshot  # re-run within the same week: leave the baselines alone
 
-        if snapshot is not None and previous is not None and week - snapshot.week == 1:
+        if snapshot is not None and previous is not None:
+            # Still ranked since the last refresh, however long ago that was. Weeks with no
+            # refresh don't break the streak, but they aren't counted either.
+            missed_weeks = week - snapshot.week > 1
             snapshot.consecutive_weeks += 1
             snapshot.previous_ranking = previous.ranking
-            snapshot.start_goals = previous.goals
-            snapshot.start_assists = previous.assists
-            snapshot.start_points = previous.points
-            snapshot.start_plus_minus = previous.plus_minus
+            # After a gap the old totals would pass off several weeks as "this week".
+            snapshot.start_goals = None if missed_weeks else previous.goals
+            snapshot.start_assists = None if missed_weeks else previous.assists
+            snapshot.start_points = None if missed_weeks else previous.points
+            snapshot.start_plus_minus = None if missed_weeks else previous.plus_minus
             snapshot.week = week
             snapshot.save()
             return snapshot
 
-        # New entrant, or a week was skipped: restart the streak with no baselines.
+        # New entrant: start the streak with no baselines.
         snapshot, _ = PlayerWeeklySnapshot.objects.update_or_create(
             player=player,
             defaults={
@@ -246,6 +264,42 @@ class Command(BaseCommand):
             },
         )
         return snapshot
+
+    def _rebuild_snapshots(self, games):
+        """
+        Overwrite every snapshot using the rankings as they stood at the end of each past
+        week, recomputed from the per-game rows. Nothing extra is stored.
+        """
+        week = (date.today().toordinal() - 1) // 7
+        played = pd.to_datetime(games["gameDate"].astype(str), format="%Y%m%d")
+        game_week = played.map(lambda d: (d.toordinal() - 1) // 7)
+
+        snapshots = {
+            p.nhl_id: PlayerWeeklySnapshot(player=p, week=week) for p in Player.objects.all()
+        }
+        # Walk back from last week; a player's streak ends at the first week they're missing.
+        on_streak = set(snapshots)
+        for past in range(week - 1, int(game_week.min()) - 1, -1):
+            top = self._rank(self._select_top_players(games[game_week <= past]))
+            top = top.set_index("playerId")
+            on_streak &= set(top.index)
+            if not on_streak:
+                break
+            for nhl_id in on_streak:
+                snapshot = snapshots[nhl_id]
+                snapshot.consecutive_weeks += 1
+                if past == week - 1:
+                    row = top.loc[nhl_id]
+                    snapshot.previous_ranking = int(row["ranking"])
+                    snapshot.start_goals = int(row["goals"])
+                    snapshot.start_assists = int(row["assists"])
+                    snapshot.start_points = int(row["points"])
+                    snapshot.start_plus_minus = int(row["plus_minus"])
+
+        with transaction.atomic():
+            PlayerWeeklySnapshot.objects.all().delete()
+            PlayerWeeklySnapshot.objects.bulk_create(snapshots.values())
+        self.stdout.write(f"Rebuilt {len(snapshots)} snapshots.")
 
     # ------------------------------------------------------------------
     # NHL API

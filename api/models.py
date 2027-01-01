@@ -113,7 +113,8 @@ class PlayerWeeklySnapshot(models.Model):
     One row per player, overwritten in place each new week (no history is kept, to keep
     the DB tiny). Holds last week's rank, the streak, and the season totals as they stood
     at the start of the current week; weekly stats = Player totals - these baselines.
-    Baselines are null for a player who entered the rankings this week.
+    Baselines are null for a player who entered the rankings this week, or if the
+    previous week had no refresh.
     """
     player = models.OneToOneField(Player, on_delete=models.CASCADE, related_name='snapshot')
     week = models.IntegerField()  # (date.toordinal() - 1) // 7, so consecutive weeks differ by 1
