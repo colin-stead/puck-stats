@@ -35,8 +35,13 @@ class PlayerDetailSerializer(serializers.ModelSerializer):
     position_category = serializers.CharField(read_only=True)
     previous_ranking = serializers.SerializerMethodField()
     consecutive_weeks = serializers.SerializerMethodField()
-    videos = PlayerVideoSerializer(many=True, read_only=True)
+    videos = serializers.SerializerMethodField()
     weekly = serializers.SerializerMethodField()
+
+    def get_videos(self, obj):
+        # Only matters if the weekly refresh, which replaces or deletes old clips, stops running.
+        videos = [v for v in obj.videos.all() if not v.is_expired]
+        return PlayerVideoSerializer(videos, many=True).data
 
     def get_weekly(self, obj):
         """This week's gains (season totals minus start-of-week baselines); null if unknown."""

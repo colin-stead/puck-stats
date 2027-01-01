@@ -8,6 +8,7 @@ import requests
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
+from api.clips import refresh_clips
 from api.models import Player, PlayerWeeklySnapshot
 
 MONEYPUCK_URL = (
@@ -53,6 +54,9 @@ class Command(BaseCommand):
         self._upsert_players(top)
         if options["rebuild_snapshots"]:
             self._rebuild_snapshots(df)
+        self.stdout.write("Finding YouTube clips...")
+        stored = refresh_clips(Player.objects.all(), skater_names=df["name"].unique())
+        self.stdout.write(f"Stored {stored} clips.")
         self.stdout.write(self.style.SUCCESS("Refresh complete."))
 
     # ------------------------------------------------------------------
@@ -183,38 +187,43 @@ class Command(BaseCommand):
             previous = Player.objects.filter(nhl_id=nhl_id).first()
             toi_per_game = round(float(row["avg_toi_sec"]) / 60, 2)  # seconds → minutes
 
+            defaults = {
+                "position": row["mapped_position"],
+                "team": row["team"],
+                "ranking": int(row["ranking"]),
+                "position_rank": int(row["position_rank"]),
+                "games": int(row["games_played"]),
+                "goals": int(row["goals"]),
+                "assists": int(row["assists"]),
+                "primary_assists": int(row["primary_assists"]),
+                "points": int(row["points"]),
+                "plus_minus": int(row["plus_minus"]),
+                "time_on_ice_per_game": toi_per_game,
+                "corsi_percentage": float(row["corsi_pct"]),
+                "xgoals_percentage": float(row["xgoals_pct"]),
+                "xgoals_against_per_60": round(float(row["xgoals_against_per_60"]), 2),
+                "penalty_minutes": int(row["penalty_minutes"]),
+                # Cleared so the detail view regenerates it lazily (see descriptions.py).
+                "description": "",
+                # save() recomputes per-60s and iq_score from the raw fields above
+            }
             player, created = Player.objects.update_or_create(
                 nhl_id=nhl_id,
-                defaults={
-                    "name": row["name"],
-                    "position": row["mapped_position"],
-                    "team": row["team"],
-                    "ranking": int(row["ranking"]),
-                    "position_rank": int(row["position_rank"]),
-                    "games": int(row["games_played"]),
-                    "goals": int(row["goals"]),
-                    "assists": int(row["assists"]),
-                    "primary_assists": int(row["primary_assists"]),
-                    "points": int(row["points"]),
-                    "plus_minus": int(row["plus_minus"]),
-                    "time_on_ice_per_game": toi_per_game,
-                    "corsi_percentage": float(row["corsi_pct"]),
-                    "xgoals_percentage": float(row["xgoals_pct"]),
-                    "xgoals_against_per_60": round(float(row["xgoals_against_per_60"]), 2),
-                    "penalty_minutes": int(row["penalty_minutes"]),
-                    # Cleared so the detail view regenerates it lazily (see descriptions.py).
-                    "description": "",
-                    # save() recomputes per-60s and iq_score from the raw fields above
-                },
+                defaults=defaults,
+                # MoneyPuck drops accented letters ("Vlimki"), so its name is only a
+                # placeholder until the NHL's is fetched below, and never overwrites that.
+                create_defaults={**defaults, "name": row["name"]},
             )
 
             if created or not player.headshot_url:
-                headshot, number = self._fetch_nhl_player(nhl_id)
+                headshot, number, name = self._fetch_nhl_player(nhl_id)
                 update_fields = {}
                 if headshot:
                     update_fields["headshot_url"] = headshot
                 if number:
                     update_fields["number"] = number
+                if name:
+                    update_fields["name"] = name
                 if update_fields:
                     Player.objects.filter(nhl_id=nhl_id).update(**update_fields)
                     player.refresh_from_db()
@@ -310,9 +319,10 @@ class Command(BaseCommand):
             resp = requests.get(NHL_API_URL.format(nhl_id), timeout=10)
             resp.raise_for_status()
             data = resp.json()
-            return data.get("headshot", ""), data.get("sweaterNumber")
+            name = f"{data['firstName']['default']} {data['lastName']['default']}"
+            return data.get("headshot", ""), data.get("sweaterNumber"), name
         except Exception:
-            return "", None
+            return "", None, ""
 
     # ------------------------------------------------------------------
     # Debug helper

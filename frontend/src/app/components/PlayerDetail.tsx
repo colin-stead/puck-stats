@@ -186,7 +186,7 @@ export function PlayerDetail() {
 
         {/* Advanced stats */}
         <div className="bg-white rounded-xl shadow-lg p-8 mb-8">
-          <h2 className="text-2xl font-bold mb-6">Player Analysis/Clips</h2>
+          <h2 className="text-2xl font-bold mb-6">Advanced Stats</h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <AdvancedStatCard label="TopShelfIQ Score" value={player?.iq_score} subtitle="composite" />
             <AdvancedStatCard label="Corsi %" value={detail && `${detail.corsi_percentage}%`} subtitle="possession" />
@@ -213,15 +213,16 @@ export function PlayerDetail() {
         {/* Videos */}
         {detail && detail.videos.length > 0 && (
           <div className="bg-white rounded-xl shadow-lg p-8">
-            <h2 className="text-2xl font-bold mb-6">Skater Highlights & Analysis</h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <h2 className="text-2xl font-bold mb-6">Player Clips</h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {detail.videos.map((video, index) => (
-                <div key={index} className="flex flex-col gap-2">
+                <div key={video.youtube_url} className="flex flex-col justify-between gap-2">
                   {video.title && <h3 className="font-semibold text-gray-700">{video.title}</h3>}
                   <div className="relative w-full" style={{ paddingBottom: '56.25%' }}>
                     <iframe
                       className="absolute top-0 left-0 w-full h-full rounded-lg"
                       src={video.youtube_url}
+                      loading="lazy"
                       title={video.title || `${detail.name} Video ${index + 1}`}
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                       allowFullScreen

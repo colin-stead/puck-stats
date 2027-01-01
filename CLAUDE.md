@@ -22,7 +22,7 @@ python manage.py runserver                      # serves on :8010 (default set i
 python manage.py refresh_players                # pull MoneyPuck data, upsert top players, generate descriptions
 python manage.py refresh_players --inspect      # print the CSV columns and a sample row; writes nothing
 python manage.py refresh_players --rebuild-snapshots  # also recompute streaks/previous ranks from per-game data (new DB, missed weeks)
-python manage.py test api               # mocks Gemini, no network
+python manage.py test api               # mocks Gemini and YouTube, no network
 python manage.py test api.tests.SomeTestCase.test_method
 celery -A config worker -B -l info              # worker + embedded beat; runs refresh_players Mon 06:00 UTC (keep running)
 ```
@@ -44,6 +44,7 @@ The weekly refresh runs on Celery ([config/celery.py](config/celery.py) holds th
 `manage.py` and `config/celery.py` load `.env` through `load_dotenv()`. `wsgi.py` and `asgi.py` don't, so env vars set only in `.env` are visible to management commands and `runserver`, not to WSGI deployments. Variables used:
 - `GEMINI_API_KEY` (sent as the `x-goog-api-key` header): if unset, description generation is skipped with a warning.
 - `GEMINI_MODEL`: defaults to `gemini-2.0-flash`.
+- `YOUTUBE_API_KEY` (also sent as the `x-goog-api-key` header): if unset, clips are skipped with a warning.
 
 ## Architecture
 
@@ -73,7 +74,16 @@ When the formula changes, update all four.
 - Players who fall out of the top 30 are deleted, which cascades to their snapshot and `PlayerVideo` rows.
 - The snapshot is updated before `_generate_description`, which reads rank change and streak from it.
 
-`PlayerVideo` rows (YouTube links on the detail page) are entered by hand, e.g. through the admin.
+**Clips** ([clips.py](api/clips.py)): `refresh_players` ends by replacing each player's `PlayerVideo` rows with up to 3 YouTube clips. Rules:
+- Slots are filled in this order: videos from `CHANNEL_HANDLES` published this season (since the most recent October 1), then older videos from those channels, then a regular search. Within each channel tier, title matches come before description matches, then it's list order, then newest first.
+- Shorts (3 minutes or less) and videos that can't be embedded are skipped.
+- A title match is the player's full name in the title, or the last name in the title and the full name in the description, because ranked players share last names.
+- A description match is for videos whose title names no NHL skater: the player must be the first NHL skater named (checked against every name in the MoneyPuck file, which has no goalies), within the first 100 characters once sponsor lines and hashtags are removed. Later mentions are mostly tag lists and recaps.
+- The API allows only 100 searches a day, so never search per channel. Channel uploads are listed (about 175 calls in all, from a separate 10,000-unit quota) and matched in memory. Each refresh uses at most one search per player, so only about 3 full refreshes fit in a day.
+- If a search fails, players who need one keep their existing clips.
+- YouTube's terms limit stored results to 30 days. The refresh deletes older rows, and the API hides them if refreshes stop.
+
+`Player.name` comes from the NHL API when a player is first added, because MoneyPuck drops accented letters. Later refreshes don't overwrite it.
 
 **API** ([views.py](api/views.py)). `APPEND_SLASH = False`, and the URLs have no trailing slash. The app routes are mounted at `api/players` and the detail route is `'/<int:nhl_id>'`, which builds the paths below:
 - `GET /api/players?position=Wing|Center|Defenseman&limit=10` → `PlayerListSerializer`. `Wing` maps to `position__in=['LW','RW']`.

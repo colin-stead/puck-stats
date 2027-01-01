@@ -1,4 +1,7 @@
+from datetime import timedelta
+
 from django.db import models
+from django.utils import timezone
 
 
 class Player(models.Model):
@@ -130,14 +133,21 @@ class PlayerWeeklySnapshot(models.Model):
 
 
 class PlayerVideo(models.Model):
-    """YouTube analysis videos for a player, shown on the detail page."""
+    """YouTube clips for a player, shown on the detail page. Filled by clips.py."""
+    MAX_AGE_DAYS = 30  # YouTube's terms don't allow keeping API results longer than this
+
     player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name='videos')
     youtube_url = models.CharField(max_length=500)
     title = models.CharField(max_length=200, blank=True)
     display_order = models.IntegerField(default=0)
+    fetched_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
         ordering = ['display_order']
+
+    @property
+    def is_expired(self):
+        return self.fetched_at < timezone.now() - timedelta(days=self.MAX_AGE_DAYS)
 
     def __str__(self):
         return f"{self.player.name} — {self.title or self.youtube_url}"

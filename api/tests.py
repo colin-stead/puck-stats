@@ -1,15 +1,18 @@
-from datetime import date
+from datetime import date, timedelta
 from io import StringIO
 from unittest.mock import patch
 
 import pandas as pd
+import requests
 from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
 
 from config.celery import app as celery_app
 
+from .clips import CHANNEL_HANDLES, refresh_clips
 from .management.commands.refresh_players import Command
-from .models import Player
+from .models import Player, PlayerVideo
 
 
 class PlayerSaveTests(TestCase):
@@ -67,7 +70,7 @@ class BeatScheduleTests(SimpleTestCase):
             self.assertIn(entry['task'], celery_app.tasks)
 
 
-@patch.object(Command, '_fetch_nhl_player', return_value=('http://img', 9))
+@patch.object(Command, '_fetch_nhl_player', return_value=('http://img', 9, 'Skätér'))
 class WeeklySnapshotTests(TestCase):
     def refresh(self, day, *players):
         """Run the upsert as if on `day`; players are (nhl_id, iq_score, points)."""
@@ -120,6 +123,11 @@ class WeeklySnapshotTests(TestCase):
         self.assertEqual(player['consecutive_weeks'], 1)
         self.assertFalse(Player.objects.filter(nhl_id=1).exists())
 
+    def test_nhl_name_is_kept_over_moneypucks(self, _):
+        self.refresh(date(2026, 12, 14), (1, 30, 10))
+        self.refresh(date(2026, 12, 21), (1, 30, 12))
+        self.assertEqual(self.detail(1)['name'], 'Skätér')
+
     def test_rebuild_from_game_data(self, _):
         # Weeks start Mon Dec 7, 14 and 21; "today" is Wed Dec 23.
         def game(nhl_id, day, goals):
@@ -138,6 +146,7 @@ class WeeklySnapshotTests(TestCase):
             game(3, 20261222, 1),
         ])
         with patch('api.management.commands.refresh_players.date') as mock_date, \
+                patch('api.management.commands.refresh_players.refresh_clips', return_value=0), \
                 patch.object(Command, '_fetch_moneypuck', return_value=games):
             mock_date.today.return_value = date(2026, 12, 23)
             call_command('refresh_players', '--rebuild-snapshots', stdout=StringIO())
@@ -149,3 +158,215 @@ class WeeklySnapshotTests(TestCase):
         self.assertEqual(second['weekly']['goals'], 5)  # Sunday's goal was last week
         self.assertIsNone(third['previous_ranking'])
         self.assertIsNone(third['weekly'])
+
+
+class FakeYouTube:
+    """Stands in for requests.get. Uploads are keyed by channel handle."""
+
+    def __init__(self):
+        self.uploads = {handle: [] for handle in CHANNEL_HANDLES}
+        self.results = []
+        self.videos = {}
+        self.searches = []
+        self.search_fails = False
+        self.broken_channel = None
+        self.page_size = 50
+
+    def _video(self, video_id, title, duration, embeddable):
+        self.videos[video_id] = {
+            'id': video_id, 'snippet': {'title': title},
+            'contentDetails': {'duration': duration}, 'status': {'embeddable': embeddable},
+        }
+
+    def upload(self, handle, video_id, title, published, description='', duration='PT8M',
+               embeddable=True):
+        self._video(video_id, title, duration, embeddable)
+        self.uploads[handle].append({
+            'snippet': {'title': title, 'description': description},
+            'contentDetails': {'videoId': video_id, 'videoPublishedAt': f'{published}T12:00:00Z'},
+        })
+
+    def result(self, video_id, title, duration='PT8M'):
+        self._video(video_id, title, duration, True)
+        self.results.append({'id': {'videoId': video_id}})
+
+    def get(self, url, params, headers, timeout):
+        resource = url.rsplit('/', 1)[-1]
+        response = requests.Response()
+        response.status_code = 200
+        body = {}
+        if resource == 'channels':
+            handle = params['forHandle'].lstrip('@')
+            if handle == self.broken_channel:
+                response.status_code = 500
+            body = {'items': [{'contentDetails': {'relatedPlaylists': {'uploads': handle}}}]}
+        elif resource == 'playlistItems':
+            start = int(params.get('pageToken', 0))
+            end = start + self.page_size
+            items = self.uploads[params['playlistId']]
+            body = {'items': items[start:end]}
+            if end < len(items):
+                body['nextPageToken'] = str(end)
+        elif resource == 'videos':
+            body = {'items': [self.videos[i] for i in params['id'].split(',')]}
+        elif resource == 'search':
+            self.searches.append(params['q'])
+            if self.search_fails:
+                response.status_code = 403
+            body = {'items': self.results}
+        response.json = lambda: body
+        return response
+
+
+@patch.dict('os.environ', {'YOUTUBE_API_KEY': 'test'})
+class ClipTests(TestCase):
+    def setUp(self):
+        self.youtube = FakeYouTube()
+        self.player = self.add_player(1, 'Leon Draisaitl')
+        get = patch('api.clips.requests.get', side_effect=self.youtube.get)
+        today = patch('api.clips.date', side_effect=date)
+        get.start()
+        today.start().today.return_value = date(2026, 12, 31)
+        self.addCleanup(get.stop)
+        self.addCleanup(today.stop)
+
+    def add_player(self, nhl_id, name):
+        return Player.objects.create(
+            nhl_id=nhl_id, name=name, position='C', team='EDM', ranking=nhl_id,
+        )
+
+    def clips(self, player=None):
+        """Refresh, then return the player's video ids as the API serves them."""
+        refresh_clips(Player.objects.all())
+        return self.served(player)
+
+    def served(self, player=None):
+        videos = self.client.get(f'/api/players/{(player or self.player).nhl_id}').json()['videos']
+        return [v['youtube_url'].removeprefix('https://www.youtube.com/embed/') for v in videos]
+
+    def test_this_season_then_older_then_search(self):
+        self.youtube.upload('bigheadhockey', 'old', 'Why Leon Draisaitl Wins', '2025-05-01')
+        self.youtube.upload('ConsciousHockeyFilmRoom', 'new', 'Leon Draisaitl Reacts', '2026-12-09')
+        self.youtube.result('search', 'Leon Draisaitl Highlights')
+        self.assertEqual(self.clips(), ['new', 'old', 'search'])
+
+    def test_list_order_then_newest_within_a_season(self):
+        self.youtube.upload('ConsciousHockeyFilmRoom', 'last', 'Leon Draisaitl', '2026-12-30')
+        self.youtube.upload('HecticHockey', 'b', 'Leon Draisaitl', '2026-10-02')
+        self.youtube.upload('HecticHockey', 'a', 'Leon Draisaitl', '2026-11-02')
+        self.youtube.upload('bigheadhockey', 'september', 'Leon Draisaitl', '2026-09-30')
+        self.assertEqual(self.clips(), ['a', 'b', 'last'])
+        self.assertEqual(self.youtube.searches, [])
+
+    def test_summer_still_counts_as_last_season(self):
+        self.youtube.upload('bigheadhockey', 'old', 'Leon Draisaitl', '2026-05-01')
+        self.youtube.upload('ConsciousHockeyFilmRoom', 'new', 'Leon Draisaitl', '2026-10-05')
+        with patch('api.clips.date', side_effect=date) as mock_date:
+            mock_date.today.return_value = date(2027, 8, 1)
+            self.assertEqual(self.clips(), ['new', 'old'])
+
+    def test_later_pages_are_read(self):
+        self.youtube.page_size = 1
+        self.youtube.upload('EckHockey', 'other', 'Someone Else', '2026-12-01')
+        self.youtube.upload('EckHockey', 'match', 'Leon Draisaitl', '2026-11-01')
+        self.assertEqual(self.clips(), ['match'])
+
+    def test_shorts_and_unembeddable_videos_are_skipped(self):
+        self.youtube.upload('EckHockey', 'short', 'Leon Draisaitl', '2026-12-01', duration='PT3M')
+        self.youtube.upload('EckHockey', 'blocked', 'Leon Draisaitl', '2026-12-02',
+                            embeddable=False)
+        self.youtube.upload('EckHockey', 'hour', 'Leon Draisaitl', '2026-12-03', duration='PT1H')
+        self.youtube.result('short-result', 'Leon Draisaitl', duration='PT45S')
+        self.assertEqual(self.clips(), ['hour'])
+
+    def test_players_sharing_a_last_name(self):
+        jack, quinn = self.add_player(2, 'Jack Hughes'), self.add_player(3, 'Quinn Hughes')
+        self.youtube.upload('EckHockey', 'quinn', 'Quinn Hughes TOOK OVER', '2026-12-01')
+        self.youtube.upload('EckHockey', 'jack', 'Hughes is back', '2026-12-02',
+                            description='Jack Hughes returns')
+        self.youtube.upload('EckHockey', 'unclear', 'Hughes scores', '2026-12-03')
+        self.assertEqual(self.clips(jack), ['jack'])
+        self.assertEqual(self.served(quinn), ['quinn'])
+
+    def test_first_player_named_in_the_description(self):
+        other = self.add_player(2, 'Connor McDavid')
+        self.youtube.upload(
+            'EckHockey', 'contract', 'The Most Expensive Man', '2026-12-01',
+            description='Use code ECK: https://sponsor.example/connor-mcdavid\n'
+                        '#hockey #oilers\n\n'
+                        'Leon Draisaitl got paid. What does it mean for Connor McDavid?',
+        )
+        self.assertEqual(self.clips(), ['contract'])
+        self.assertEqual(self.served(other), [])
+
+    def test_video_about_an_unranked_player(self):
+        self.youtube.upload('EckHockey', 'described', 'He is back', '2026-12-01',
+                            description='Brent Burns scored, like Leon Draisaitl')
+        self.youtube.upload('EckHockey', 'titled', 'The Brent Burns Move', '2026-12-02',
+                            description='Leon Draisaitl tries it too')
+        refresh_clips(Player.objects.all(), skater_names=['Brent Burns', 'Leon Draisaitl'])
+        self.assertEqual(self.served(), [])
+
+    def test_passing_mentions_in_descriptions_are_ignored(self):
+        self.add_player(2, 'Connor McDavid')
+        self.youtube.upload('EckHockey', 'late', 'Recap', '2026-12-01',
+                            description='word ' * 40 + 'Leon Draisaitl')
+        self.youtube.upload('EckHockey', 'tag', 'Recap', '2026-12-02',
+                            description='Great game. #LeonDraisaitl')
+        self.youtube.upload('EckHockey', 'titled', 'Connor McDavid Explained', '2026-12-03',
+                            description='Leon Draisaitl also appears')
+        self.assertEqual(self.clips(), [])
+
+    def test_title_matches_beat_description_matches_within_a_season(self):
+        self.youtube.upload('bigheadhockey', 'described', 'He did it', '2026-12-01',
+                            description='Leon Draisaitl scored')
+        self.youtube.upload('EckHockey', 'titled', 'Leon Draisaitl\u2019s Night', '2026-11-01')
+        self.youtube.upload('bigheadhockey', 'old', 'Leon Draisaitl', '2025-12-01')
+        self.assertEqual(self.clips(), ['titled', 'described', 'old'])
+
+    def test_accents_are_ignored(self):
+        player = self.add_player(2, 'Juuso Välimäki')
+        self.youtube.upload('EckHockey', 'match', 'JUUSO VALIMAKI, explained', '2026-12-01')
+        self.assertEqual(self.clips(player), ['match'])
+
+    def test_search_prefers_name_in_title_and_skips_duplicates(self):
+        self.youtube.upload('EckHockey', 'mine', 'Leon Draisaitl', '2026-12-01')
+        self.youtube.result('recap', 'Oilers vs. Flames')
+        self.youtube.result('mine', 'Leon Draisaitl')
+        self.youtube.result('named', 'Leon Draisaitl 2025-26 Highlights')
+        self.assertEqual(self.clips(), ['mine', 'named', 'recap'])
+
+    def test_failed_search_keeps_existing_clips_and_stops_searching(self):
+        other = self.add_player(2, 'Roman Josi')
+        for video_id in 'abc':
+            self.youtube.result(video_id, video_id)
+        self.clips()
+        self.youtube.searches.clear()
+        self.youtube.search_fails = True
+        with self.assertLogs('api.clips', 'WARNING'):
+            self.assertEqual(self.clips(), ['a', 'b', 'c'])
+        self.assertEqual(self.served(other), ['a', 'b', 'c'])
+        self.assertEqual(len(self.youtube.searches), 1)
+
+    def test_broken_channel_does_not_stop_the_others(self):
+        self.youtube.broken_channel = 'bigheadhockey'
+        self.youtube.upload('EckHockey', 'match', 'Leon Draisaitl', '2026-12-01')
+        with self.assertLogs('api.clips', 'WARNING'):
+            self.assertEqual(self.clips(), ['match'])
+
+    def test_no_key_keeps_clips_without_calling_youtube(self):
+        PlayerVideo.objects.create(player=self.player, youtube_url='kept')
+        with patch.dict('os.environ', {'YOUTUBE_API_KEY': ''}), \
+                patch('api.clips.requests.get') as get, self.assertLogs('api.clips', 'WARNING'):
+            self.assertEqual(self.clips(), ['kept'])
+        get.assert_not_called()
+
+    def test_clips_expire_after_30_days(self):
+        PlayerVideo.objects.create(
+            player=self.player, youtube_url='old', fetched_at=timezone.now() - timedelta(days=31),
+        )
+        self.assertEqual(self.served(), [])
+        with patch.dict('os.environ', {'YOUTUBE_API_KEY': ''}), \
+                self.assertLogs('api.clips', 'WARNING'):
+            refresh_clips([])
+        self.assertFalse(PlayerVideo.objects.exists())
