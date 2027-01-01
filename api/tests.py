@@ -5,6 +5,18 @@ from django.test import TestCase
 from .models import Player
 
 
+class PlayerSaveTests(TestCase):
+    def test_update_or_create_stores_computed_fields(self):
+        Player.objects.create(
+            nhl_id=1, name='Test Skater', position='C', team='BOS', ranking=1,
+            games=10, points=10, time_on_ice_per_game=20,
+        )
+        Player.objects.update_or_create(nhl_id=1, defaults={'points': 20})
+        player = Player.objects.get(nhl_id=1)
+        self.assertEqual(player.points_per_60, 6.0)
+        self.assertEqual(player.iq_score, 1.2)
+
+
 class PlayerDescriptionTests(TestCase):
     def setUp(self):
         self.player = Player.objects.create(

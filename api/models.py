@@ -99,6 +99,12 @@ class Player(models.Model):
 
     def save(self, *args, **kwargs):
         self.compute_iq_score()
+        # update_or_create() saves only the fields it was given, so add the computed ones.
+        if kwargs.get('update_fields') is not None:
+            kwargs['update_fields'] = {
+                *kwargs['update_fields'],
+                'points_per_60', 'primary_assists_per_60', 'plus_minus_per_60', 'iq_score',
+            }
         super().save(*args, **kwargs)
 
 
