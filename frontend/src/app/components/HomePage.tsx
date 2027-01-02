@@ -37,7 +37,7 @@ export function HomePage() {
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-gray-50 to-white">
-      <div className="max-w-7xl mx-auto px-6 py-12">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12">
         <header className="text-center mb-12">
           <Logo className="text-3xl mb-6" />
           <h1 className="text-5xl font-bold mb-4 bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
@@ -50,8 +50,8 @@ export function HomePage() {
 
         <AlgorithmDescription />
 
-        <div id="rankings" className="scroll-mt-6 bg-white rounded-xl shadow-xl p-8 mb-8">
-          <h2 className="text-3xl font-bold mb-6">{seasonLabel} Rankings</h2>
+        <div id="rankings" className="scroll-mt-6 lg:bg-white lg:rounded-xl lg:shadow-xl lg:p-8 mb-8">
+          <h2 className="text-3xl font-bold mb-4 lg:mb-6">{seasonLabel} Rankings</h2>
           <PositionFilter
             selectedPosition={positionFilter}
             onPositionChange={setPositionFilter}
