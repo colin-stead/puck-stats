@@ -8,6 +8,7 @@ import {
   type PlayerListItem,
 } from '@/api';
 import { DataAttribution } from './DataAttribution';
+import { ImageWithFallback } from './figma/ImageWithFallback';
 import { Skeleton } from './ui/skeleton';
 
 export function PlayerDetail() {
@@ -89,11 +90,11 @@ export function PlayerDetail() {
         <div className="bg-white rounded-xl shadow-lg p-8 mb-8">
           <div className="flex flex-col md:flex-row gap-8 items-start">
             {player ? (
-              <img
+              <ImageWithFallback
+                key={player.nhl_id}
                 src={player.headshot_url || `https://cms.nhl.bamgrid.com/images/headshots/current/168x168/${player.nhl_id}.jpg`}
                 alt={player.name}
                 className="w-48 h-48 rounded-lg object-cover shadow-md"
-                onError={(e) => { e.currentTarget.src = 'https://via.placeholder.com/168x168?text=NHL'; }}
               />
             ) : (
               <Skeleton className="w-48 h-48 rounded-lg bg-gray-200" />

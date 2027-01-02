@@ -205,6 +205,7 @@ class Command(BaseCommand):
                 "penalty_minutes": int(row["penalty_minutes"]),
                 # Cleared so the detail view regenerates it lazily (see descriptions.py).
                 "description": "",
+                "description_attempted_at": None,
                 # save() recomputes per-60s and iq_score from the raw fields above
             }
             player, created = Player.objects.update_or_create(

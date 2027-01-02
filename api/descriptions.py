@@ -5,10 +5,16 @@ one Gemini call, which is then cached on the Player row.
 """
 import logging
 import os
+from datetime import timedelta
 
 import requests
+from django.db.models import Q
+from django.utils import timezone
 
 logger = logging.getLogger(__name__)
+
+# The endpoint is public, so this is what stops visitors from using up the Gemini quota.
+RETRY_AFTER = timedelta(minutes=15)
 
 SCOUTING_PROMPT = """\
 You are a hockey analyst for TopShelfIQ, a site that ranks NHL players by \
@@ -106,11 +112,24 @@ def _build_prompt(player):
     )
 
 
+def _claim(player):
+    """
+    Reserve the right to call Gemini for this player. A single UPDATE, so only one of several
+    simultaneous requests gets it, even across processes.
+    """
+    now = timezone.now()
+    return type(player).objects.filter(
+        Q(description_attempted_at=None) | Q(description_attempted_at__lte=now - RETRY_AFTER),
+        pk=player.pk,
+        description="",
+    ).update(description_attempted_at=now) == 1
+
+
 def ensure_description(player):
     """
     Return the player's description, generating and saving one if it is empty.
-    On any failure (no key, API error) returns "" and stores nothing, so the next
-    request tries again.
+    On any failure (no key, API error) returns "" and stores no text. Gemini is called at most
+    once per player per RETRY_AFTER, so until then other requests also get "".
     """
     if player.description:
         return player.description
@@ -119,6 +138,10 @@ def ensure_description(player):
     if not api_key:
         logger.warning("GEMINI_API_KEY not set; skipping description for %s", player.name)
         return ""
+
+    if not _claim(player):
+        player.refresh_from_db(fields=["description"])  # another request may have just finished
+        return player.description
 
     model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -137,7 +160,7 @@ def ensure_description(player):
         logger.exception("Description generation failed for %s", player.name)
         return ""
 
-    # Only write if still empty, so two simultaneous first visits don't clobber each other.
+    # Only write if still empty, in case a retry started while this call was running.
     type(player).objects.filter(pk=player.pk, description="").update(description=text)
     player.description = text
     return text

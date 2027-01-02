@@ -48,6 +48,8 @@ class Player(models.Model):
 
     # AI-generated scouting report, refreshed weekly
     description = models.TextField(blank=True)
+    # Last time Gemini was called for it; limits retries (see descriptions.py)
+    description_attempted_at = models.DateTimeField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import pandas as pd
 import requests
+from django.core.cache import cache
 from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
@@ -12,6 +13,7 @@ from config.celery import app as celery_app
 
 from .clips import CHANNEL_HANDLES, refresh_clips
 from .management.commands.refresh_players import Command
+from .descriptions import RETRY_AFTER
 from .models import Player, PlayerVideo
 
 
@@ -27,8 +29,28 @@ class PlayerSaveTests(TestCase):
         self.assertEqual(player.iq_score, 1.2)
 
 
+class PlayerListTests(TestCase):
+    def setUp(self):
+        cache.clear()  # throttle counts
+        for n in range(1, 4):
+            Player.objects.create(nhl_id=n, name=f'P{n}', position='C', team='BOS', ranking=n)
+
+    def test_limit_must_be_an_integer(self):
+        for limit in ('abc', '', '1.5', '9' * 5000):
+            self.assertEqual(self.client.get('/api/players', {'limit': limit}).status_code, 400)
+
+    def test_limit_is_clamped(self):
+        for limit, count in (('-1', 1), ('0', 1), ('2', 2), ('9' * 30, 3)):
+            res = self.client.get('/api/players', {'limit': limit})
+            self.assertEqual(len(res.json()), count)
+
+    def test_no_admin(self):
+        self.assertEqual(self.client.get('/admin/login/').status_code, 404)
+
+
 class PlayerDescriptionTests(TestCase):
     def setUp(self):
+        cache.clear()  # throttle counts
         self.player = Player.objects.create(
             nhl_id=1, name='Test Skater', position='C', team='BOS', ranking=1,
         )
@@ -58,6 +80,37 @@ class PlayerDescriptionTests(TestCase):
         res = self.client.get('/api/players/1/description')
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json(), {'description': ''})
+
+    @patch.dict('os.environ', {'GEMINI_API_KEY': 'test'})
+    @patch('api.descriptions.requests.post', side_effect=Exception('down'))
+    def test_failed_generation_is_retried_only_after_a_wait(self, post):
+        for _ in range(3):
+            self.client.get('/api/players/1/description')
+        self.assertEqual(post.call_count, 1)
+
+        Player.objects.update(description_attempted_at=timezone.now() - RETRY_AFTER)
+        self.client.get('/api/players/1/description')
+        self.assertEqual(post.call_count, 2)
+
+    @patch.dict('os.environ', {'GEMINI_API_KEY': 'test'})
+    @patch('api.descriptions.requests.post')
+    def test_request_during_generation_does_not_call_gemini(self, post):
+        def second_visitor(*args, **kwargs):
+            res = self.client.get('/api/players/1/description')
+            self.assertEqual(res.json(), {'description': ''})
+            raise Exception('down')
+
+        post.side_effect = second_visitor
+        self.client.get('/api/players/1/description')
+        post.assert_called_once()
+
+    @patch.dict('os.environ', {'GEMINI_API_KEY': ''})
+    def test_throttled_per_address(self):
+        codes = [self.client.get('/api/players/1/description').status_code for _ in range(21)]
+        self.assertEqual(codes, [200] * 20 + [429])
+        # X-Forwarded-For is ignored unless BEHIND_PROXY is set, so it can't dodge the limit.
+        res = self.client.get('/api/players/1/description', headers={'x-forwarded-for': '9.9.9.9'})
+        self.assertEqual(res.status_code, 429)
 
     def test_unknown_player_is_404(self):
         self.assertEqual(self.client.get('/api/players/999/description').status_code, 404)
@@ -98,6 +151,13 @@ class WeeklySnapshotTests(TestCase):
         self.assertEqual((player['ranking'], player['previous_ranking']), (2, 1))
         self.assertEqual(player['consecutive_weeks'], 2)
         self.assertEqual(player['weekly']['points'], 3)
+
+    def test_refresh_clears_description_and_its_retry_wait(self, _):
+        self.refresh(date(2026, 12, 14), (1, 30, 10))
+        Player.objects.update(description='Old', description_attempted_at=timezone.now())
+        self.refresh(date(2026, 12, 21), (1, 30, 12))
+        player = Player.objects.get(nhl_id=1)
+        self.assertEqual((player.description, player.description_attempted_at), ('', None))
 
     def test_missed_weeks_do_not_make_players_new(self, _):
         self.refresh(date(2026, 12, 14), (1, 30, 10), (2, 20, 10))

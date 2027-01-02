@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { fetchPlayers, type PlayerListItem, type PositionFilter } from '@/api';
+import { ImageWithFallback } from './figma/ImageWithFallback';
 
 interface PlayerTableProps {
   positionFilter: PositionFilter;
@@ -86,13 +87,10 @@ export function PlayerTable({ positionFilter, onLoaded }: PlayerTableProps) {
                 </td>
                 <td className="p-4">
                   <div className="flex items-center gap-3">
-                    <img
+                    <ImageWithFallback
                       src={player.headshot_url || `https://cms.nhl.bamgrid.com/images/headshots/current/168x168/${player.nhl_id}.jpg`}
                       alt={player.name}
                       className="w-12 h-12 rounded-full object-cover"
-                      onError={(e) => {
-                        e.currentTarget.src = 'https://via.placeholder.com/168x168?text=NHL';
-                      }}
                     />
                     <span className="font-semibold">{player.name}</span>
                   </div>

@@ -1,7 +1,11 @@
-Django>=6.0,<7.0
+Django>=6.1.4,<6.2
 djangorestframework>=3.18,<4.0
-django-cors-headers>=4.4,<5.0
 requests>=2.32,<3.0
-pandas>=2.2,<3.0
+pandas>=3.0,<4.0
 celery>=5.4,<6.0
 python-dotenv>=1.0,<2.0
+gunicorn>=27.0,<28.0
+# Installed by the packages above; listed to rule out versions with known vulnerabilities
+certifi>=2026.10.18
+sqlparse>=0.6.1
+urllib3>=2.8.0

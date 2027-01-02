@@ -16,7 +16,8 @@ This is a deploy-once portfolio project. It should run without ongoing attention
 
 Backend (from the repo root):
 ```bash
-pip install -r requirements.txt python-dotenv   # manage.py imports dotenv, but requirements.txt doesn't list it
+pip install -r requirements.txt
+cp .env.example .env                            # sets DEBUG=true, which local development needs
 python manage.py migrate
 python manage.py runserver                      # serves on :8010 (default set in manage.py)
 python manage.py refresh_players                # pull MoneyPuck data, upsert top players, generate descriptions
@@ -41,9 +42,12 @@ The weekly refresh runs on Celery ([config/celery.py](config/celery.py) holds th
 
 ## Environment
 
-`manage.py` and `config/celery.py` load `.env` through `load_dotenv()`. `wsgi.py` and `asgi.py` don't, so env vars set only in `.env` are visible to management commands and `runserver`, not to WSGI deployments. Variables used:
+`config/settings.py` loads `.env`, so every entry point (manage.py, WSGI, Celery) sees it. Real environment variables take precedence. Variables used (deployment steps are in [README.md](README.md)):
+- `DEBUG`: off unless `true`. When off, `SECRET_KEY` is required and HTTP redirects to HTTPS.
+- `SECRET_KEY`, `ALLOWED_HOSTS` (comma-separated, defaults to localhost).
+- `BEHIND_PROXY`: `true` trusts `X-Forwarded-Proto` and one `X-Forwarded-For` hop. Without a proxy, clients could forge them.
 - `GEMINI_API_KEY` (sent as the `x-goog-api-key` header): if unset, description generation is skipped with a warning.
-- `GEMINI_MODEL`: defaults to `gemini-2.0-flash`.
+- `GEMINI_MODEL`: defaults to `gemini-3.5-flash-lite`.
 - `YOUTUBE_API_KEY` (also sent as the `x-goog-api-key` header): if unset, clips are skipped with a warning.
 
 ## Architecture
@@ -85,9 +89,9 @@ When the formula changes, update all four.
 
 `Player.name` comes from the NHL API when a player is first added, because MoneyPuck drops accented letters. Later refreshes don't overwrite it.
 
-**API** ([views.py](api/views.py)). `APPEND_SLASH = False`, and the URLs have no trailing slash. The app routes are mounted at `api/players` and the detail route is `'/<int:nhl_id>'`, which builds the paths below:
-- `GET /api/players?position=Wing|Center|Defenseman&limit=10` → `PlayerListSerializer`. `Wing` maps to `position__in=['LW','RW']`.
+**API** ([views.py](api/views.py)). Public and read-only: there is no admin, auth, sessions or CORS. Requests are throttled per IP (rates in `REST_FRAMEWORK`), counted per process. `APPEND_SLASH = False`, and the URLs have no trailing slash. The app routes are mounted at `api/players` and the detail route is `'/<int:nhl_id>'`, which builds the paths below:
+- `GET /api/players?position=Wing|Center|Defenseman&limit=10` → `PlayerListSerializer`. `limit` is clamped to 1–30; a non-integer returns 400. `Wing` maps to `position__in=['LW','RW']`.
 - `GET /api/players/<nhl_id>` → `PlayerDetailSerializer` (adds videos and `weekly`). Never calls Gemini; `description` is empty until generated.
-- `GET /api/players/<nhl_id>/description` → `{description}`. Generates and caches the text on the first view after a weekly refresh, so it can take several seconds. The detail page calls it only when the detail response's `description` is empty.
+- `GET /api/players/<nhl_id>/description` → `{description}`. Generates and caches the text on the first view after a weekly refresh, so it can take several seconds. `ensure_description()` in [descriptions.py](api/descriptions.py) first claims the player through `description_attempted_at`, so Gemini is called at most once per player per 15 minutes, even across processes. Until then, other requests get an empty description. Keep this guard: the endpoint is public and it is what protects the Gemini quota. The detail page calls it only when the detail response's `description` is empty.
 
 **Frontend**: the routes are `/` ([HomePage](frontend/src/app/components/HomePage.tsx)) and `/player/:playerId` ([PlayerDetail](frontend/src/app/components/PlayerDetail.tsx)), where `playerId` is the `nhl_id`. All fetches and the TypeScript response types are in [frontend/src/api.ts](frontend/src/api.ts). Keep these types in sync with the serializer field lists. The `@` import alias points to `frontend/src`. Per a comment in `vite.config.ts`, the React and Tailwind Vite plugins must stay in the config, and so must the `figma:asset/` resolver.
