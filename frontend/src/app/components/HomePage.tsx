@@ -13,9 +13,11 @@ export function HomePage() {
   const [topVideoPlayers, setTopVideoPlayers] = useState<{ name: string; youtubeUrl?: string }[]>([]);
   const [tableLoaded, setTableLoaded] = useState(false);
   const { hash, key } = useLocation();
-  const currentYear = new Date().getFullYear();
-  const nextYearShort = String(currentYear + 1).slice(-2);
-  const seasonLabel = `${currentYear}-${nextYearShort}`;
+  // A season is named after the year it starts in, and starts in October (month 9).
+  const today = new Date();
+  const seasonStartYear = today.getFullYear() - (today.getMonth() < 9 ? 1 : 0);
+  const nextYearShort = String(seasonStartYear + 1).slice(-2);
+  const seasonLabel = `${seasonStartYear}-${nextYearShort}`;
 
   useEffect(() => {
     fetchPlayers('All')
