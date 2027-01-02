@@ -9,7 +9,9 @@ import {
 } from '@/api';
 import { DataAttribution } from './DataAttribution';
 import { ImageWithFallback } from './figma/ImageWithFallback';
+import { IqBreakdown } from './IqBreakdown';
 import { Skeleton } from './ui/skeleton';
+import { formatMinutes } from '@/format';
 
 export function PlayerDetail() {
   const nhlId = Number(useParams().playerId);
@@ -213,7 +215,7 @@ export function PlayerDetail() {
 
         {/* Videos */}
         {detail && detail.videos.length > 0 && (
-          <div className="bg-white rounded-xl shadow-lg p-8">
+          <div className="bg-white rounded-xl shadow-lg p-8 mb-8">
             <h2 className="text-2xl font-bold mb-6">Player Clips</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {detail.videos.map((video, index) => (
@@ -235,6 +237,8 @@ export function PlayerDetail() {
           </div>
         )}
 
+        {detail && <IqBreakdown player={detail} />}
+
         <DataAttribution />
       </div>
     </div>
@@ -243,11 +247,6 @@ export function PlayerDetail() {
 
 function formatSigned(n: number) {
   return n > 0 ? `+${n}` : n;
-}
-
-function formatMinutes(minutes: number) {
-  const totalSecs = Math.round(minutes * 60);
-  return `${Math.floor(totalSecs / 60)}:${String(totalSecs % 60).padStart(2, '0')}`;
 }
 
 // Stat components show a placeholder, sized to the text it replaces, while value is null/undefined.

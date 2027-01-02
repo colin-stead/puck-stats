@@ -37,6 +37,15 @@ class PlayerDetailSerializer(serializers.ModelSerializer):
     consecutive_weeks = serializers.SerializerMethodField()
     videos = serializers.SerializerMethodField()
     weekly = serializers.SerializerMethodField()
+    iq_breakdown = serializers.SerializerMethodField()
+    highest_iq = serializers.SerializerMethodField()
+
+    def get_iq_breakdown(self, obj):
+        return [{**part, 'effect': round(part['effect'], 4)} for part in obj.iq_breakdown()]
+
+    def get_highest_iq(self, obj):
+        """The best score among ranked players, for comparison."""
+        return Player.objects.order_by('-iq_score', 'ranking').values('name', 'iq_score').first()
 
     def get_videos(self, obj):
         # Only matters if the weekly refresh, which replaces or deletes old clips, stops running.
@@ -73,5 +82,5 @@ class PlayerDetailSerializer(serializers.ModelSerializer):
             'points_per_60', 'primary_assists_per_60', 'plus_minus_per_60',
             'corsi_percentage', 'xgoals_percentage',
             'headshot_url', 'description', 'updated_at',
-            'videos', 'weekly',
+            'videos', 'weekly', 'iq_breakdown', 'toi_bonus_threshold', 'highest_iq',
         ]

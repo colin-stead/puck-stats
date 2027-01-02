@@ -32,7 +32,24 @@ export interface PlayerDetail extends PlayerListItem {
   videos: { youtube_url: string; title: string; display_order: number }[];
   // Season-total gains since the start of this week; null for a new entrant.
   weekly: { goals: number; assists: number; points: number; plus_minus: number } | null;
+  iq_breakdown: IqBreakdownPart[]; // effects add up to iq_score
+  toi_bonus_threshold: number; // minutes per game
+  highest_iq: { name: string; iq_score: number }; // best score among ranked players
+}
 
+export interface IqBreakdownPart {
+  stat:
+    | 'corsi_percentage'
+    | 'xgoals_percentage'
+    | 'points_per_60'
+    | 'primary_assists_per_60'
+    | 'plus_minus_per_60'
+    | 'penalty_minutes_per_60'
+    | 'xgoals_against_per_60'
+    | 'time_on_ice_per_game';
+  value: number;
+  weight: number | null; // null for the ice-time bonus, which isn't a simple weight
+  effect: number;
 }
 
 export type PositionFilter = 'All' | 'Center' | 'Wing' | 'Defenseman';

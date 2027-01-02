@@ -48,6 +48,48 @@ class PlayerListTests(TestCase):
         self.assertEqual(self.client.get('/admin/login/').status_code, 404)
 
 
+class IqBreakdownTests(TestCase):
+    STATS = dict(
+        team='MIN', games=38, points=58, primary_assists=20, plus_minus=42, penalty_minutes=8,
+        corsi_percentage=61.3, xgoals_percentage=68.04, xgoals_against_per_60=2.4,
+    )
+
+    def add_player(self, nhl_id, position, toi, **stats):
+        return Player.objects.create(
+            nhl_id=nhl_id, name=f'Player {nhl_id}', position=position, ranking=nhl_id,
+            time_on_ice_per_game=toi, **{**self.STATS, **stats},
+        )
+
+    def breakdown(self, nhl_id):
+        data = self.client.get(f'/api/players/{nhl_id}').json()
+        return data, {part['stat']: part for part in data['iq_breakdown']}
+
+    def test_effects_add_up_to_the_score(self):
+        self.add_player(1, 'LW', 21.47)
+        data, parts = self.breakdown(1)
+        self.assertEqual(data['iq_score'], 25.57)
+        self.assertAlmostEqual(sum(p['effect'] for p in parts.values()), 25.57, places=2)
+        self.assertEqual(parts['corsi_percentage'],
+                         {'stat': 'corsi_percentage', 'value': 61.3, 'weight': 0.2, 'effect': 12.26})
+        self.assertEqual(parts['penalty_minutes_per_60']['effect'], -0.0885)
+
+    def test_ice_time_bonus_threshold_depends_on_position(self):
+        self.add_player(1, 'C', 22.0)
+        self.add_player(2, 'D', 22.0)
+        forward, forward_parts = self.breakdown(1)
+        defenseman, defenseman_parts = self.breakdown(2)
+        self.assertEqual(forward['toi_bonus_threshold'], 21.0)
+        self.assertEqual(forward_parts['time_on_ice_per_game']['effect'], 2.1)
+        self.assertEqual(defenseman['toi_bonus_threshold'], 23.0)
+        self.assertEqual(defenseman_parts['time_on_ice_per_game']['effect'], 0.0)
+
+    def test_highest_score_is_the_best_ranked_player(self):
+        best = self.add_player(1, 'C', 22.0)
+        self.add_player(2, 'C', 15.0)
+        data, _ = self.breakdown(2)
+        self.assertEqual(data['highest_iq'], {'name': 'Player 1', 'iq_score': best.iq_score})
+
+
 class PlayerDescriptionTests(TestCase):
     def setUp(self):
         cache.clear()  # throttle counts

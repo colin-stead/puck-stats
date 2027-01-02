@@ -48,6 +48,8 @@ export function HomePage() {
           </p>
         </header>
 
+        <AlgorithmDescription />
+
         <div id="rankings" className="scroll-mt-6 bg-white rounded-xl shadow-xl p-8 mb-8">
           <h2 className="text-3xl font-bold mb-6">{seasonLabel} Rankings</h2>
           <PositionFilter
@@ -59,8 +61,6 @@ export function HomePage() {
         </div>
 
         <VideoSection players={topVideoPlayers} />
-
-        <AlgorithmDescription />
       </div>
     </div>
   );

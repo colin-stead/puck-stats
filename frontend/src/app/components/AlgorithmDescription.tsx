@@ -11,7 +11,7 @@ const FACTORS = [
 
 export function AlgorithmDescription() {
   return (
-    <section id="how-it-works" className="mt-12 pt-8 border-t border-gray-200 text-sm text-gray-600">
+    <section id="how-it-works" className="scroll-mt-6 mb-10 text-sm text-gray-600">
       <h2 className="text-lg font-semibold text-gray-900 mb-2">How Hockey IQ works</h2>
       <p className="max-w-3xl mb-4">
         One number for offense, playmaking, chance quality, and two-way play. Each stat is multiplied by its

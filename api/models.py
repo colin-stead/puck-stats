@@ -64,6 +64,42 @@ class Player(models.Model):
     def position_category(self):
         return {'C': 'Center', 'LW': 'Wing', 'RW': 'Wing', 'D': 'Defenseman'}.get(self.position, 'Wing')
 
+    @property
+    def _total_hours(self):
+        return (self.time_on_ice_per_game / 60) * self.games
+
+    @property
+    def toi_bonus_threshold(self):
+        """Minutes per game at which the elite ice-time bonus starts."""
+        return 23.0 if self.position == 'D' else 21.0
+
+    def iq_breakdown(self):
+        """
+        Each stat's value and its effect on iq_score. The effects add up to the score.
+        Uses the stored per-60 fields, which compute_iq_score() sets first.
+        """
+        hours = self._total_hours
+        penalty_minutes_per_60 = round(self.penalty_minutes / hours, 2) if hours else 0.0
+        parts = [
+            {'stat': stat, 'value': value, 'weight': weight, 'effect': value * weight}
+            for stat, value, weight in [
+                ('corsi_percentage', self.corsi_percentage, 0.20),
+                ('xgoals_percentage', self.xgoals_percentage, 0.15),
+                ('points_per_60', self.points_per_60, 0.20),
+                ('primary_assists_per_60', self.primary_assists_per_60, 0.15),
+                ('plus_minus_per_60', self.plus_minus_per_60, 0.10),
+                ('penalty_minutes_per_60', penalty_minutes_per_60, -0.15),
+                ('xgoals_against_per_60', self.xgoals_against_per_60, -0.10),
+            ]
+        ]
+        # The ice-time bonus isn't a simple weight, so it has none.
+        toi, threshold = self.time_on_ice_per_game, self.toi_bonus_threshold
+        toi_bonus = 2.0 + (toi - threshold) * 0.10 if toi >= threshold else 0.0
+        parts.append({
+            'stat': 'time_on_ice_per_game', 'value': toi, 'weight': None, 'effect': toi_bonus,
+        })
+        return parts
+
     def compute_iq_score(self):
         """
         TopShelfIQ Formula:
@@ -77,29 +113,13 @@ class Player(models.Model):
           Penalty Min per 60     × 0.15  (negative)
           xGoals Against per 60  × 0.10  (negative)
         """
-        toi = self.time_on_ice_per_game
-        penalty_minutes_per_60 = 0.0
-        if toi > 0 and self.games > 0:
-            total_hours = (toi / 60) * self.games
-            self.points_per_60 = round(self.points / total_hours, 2)
-            self.primary_assists_per_60 = round(self.primary_assists / total_hours, 2)
-            self.plus_minus_per_60 = round(self.plus_minus / total_hours, 2)
-            penalty_minutes_per_60 = round(self.penalty_minutes / total_hours, 2)
+        hours = self._total_hours
+        if hours:
+            self.points_per_60 = round(self.points / hours, 2)
+            self.primary_assists_per_60 = round(self.primary_assists / hours, 2)
+            self.plus_minus_per_60 = round(self.plus_minus / hours, 2)
 
-        toi_threshold = 23.0 if self.position == 'D' else 21.0
-        toi_bonus = (2.0 + (toi - toi_threshold) * 0.10) if toi >= toi_threshold else 0.0
-
-        self.iq_score = round(
-            (self.points_per_60 * 0.20) +
-            (self.primary_assists_per_60 * 0.15) +
-            (self.corsi_percentage * 0.20) +
-            (self.xgoals_percentage * 0.15) +
-            (self.plus_minus_per_60 * 0.10) +
-            toi_bonus -
-            (penalty_minutes_per_60 * 0.15) -
-            (self.xgoals_against_per_60 * 0.10),
-            2,
-        )
+        self.iq_score = round(sum(part['effect'] for part in self.iq_breakdown()), 2)
         return self.iq_score
 
     def save(self, *args, **kwargs):

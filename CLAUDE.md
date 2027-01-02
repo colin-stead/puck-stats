@@ -60,7 +60,7 @@ The weekly refresh runs on Celery ([config/celery.py](config/celery.py) holds th
 5. Call Gemini with `SCOUTING_PROMPT` for each player to write `description`. A 4s sleep between calls keeps it under the free-tier rate limit.
 
 **The IQ formula exists in two places and they must stay in sync**:
-- `Player.compute_iq_score()` in [models.py](api/models.py) runs on every `save()` and recomputes the per-60 fields and `iq_score` from raw totals.
+- `Player.compute_iq_score()` in [models.py](api/models.py) runs on every `save()` and recomputes the per-60 fields and `iq_score` from raw totals. The weights are in `Player.iq_breakdown()`, whose effects it adds up.
 - The vectorized copy in `_select_top_players()` is used to pick who gets stored.
 
 Two places describe the formula in text and are currently out of date:
@@ -91,7 +91,7 @@ When the formula changes, update all four.
 
 **API** ([views.py](api/views.py)). Public and read-only: there is no admin, auth, sessions or CORS. Requests are throttled per IP (rates in `REST_FRAMEWORK`), counted per process. `APPEND_SLASH = False`, and the URLs have no trailing slash. The app routes are mounted at `api/players` and the detail route is `'/<int:nhl_id>'`, which builds the paths below:
 - `GET /api/players?position=Wing|Center|Defenseman&limit=10` → `PlayerListSerializer`. `limit` is clamped to 1–30; a non-integer returns 400. `Wing` maps to `position__in=['LW','RW']`.
-- `GET /api/players/<nhl_id>` → `PlayerDetailSerializer` (adds videos and `weekly`). Never calls Gemini; `description` is empty until generated.
+- `GET /api/players/<nhl_id>` → `PlayerDetailSerializer` (adds videos, `weekly`, and the data for the page's score breakdown: `iq_breakdown`, `toi_bonus_threshold` and `highest_iq`). Never calls Gemini; `description` is empty until generated.
 - `GET /api/players/<nhl_id>/description` → `{description}`. Generates and caches the text on the first view after a weekly refresh, so it can take several seconds. `ensure_description()` in [descriptions.py](api/descriptions.py) first claims the player through `description_attempted_at`, so Gemini is called at most once per player per 15 minutes, even across processes. Until then, other requests get an empty description. Keep this guard: the endpoint is public and it is what protects the Gemini quota. The detail page calls it only when the detail response's `description` is empty.
 
 **Frontend**: the routes are `/` ([HomePage](frontend/src/app/components/HomePage.tsx)) and `/player/:playerId` ([PlayerDetail](frontend/src/app/components/PlayerDetail.tsx)), where `playerId` is the `nhl_id`. All fetches and the TypeScript response types are in [frontend/src/api.ts](frontend/src/api.ts). Keep these types in sync with the serializer field lists. The `@` import alias points to `frontend/src`. Per a comment in `vite.config.ts`, the React and Tailwind Vite plugins must stay in the config, and so must the `figma:asset/` resolver.
